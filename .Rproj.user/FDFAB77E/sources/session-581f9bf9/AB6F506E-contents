@@ -1,0 +1,1233 @@
+library(tidyverse)
+library(huxtable)
+library(fixest)
+library(plm)
+
+setwd("C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\")
+data.analysis.all <- read.csv("Participation\ Data\\data_analysis_all.csv")
+#data.analysis <- read.csv("Participation\ Data\\data_analysis.csv")
+load("Participation\ Data\\data_analysis.rda")
+data.analysis.2 <- read.csv("Participation\ Data\\data_analysis_2.csv")
+gender <- read.csv("Participation\ Data\\gender_enrollment.csv")
+performance <- read.csv("Historical\ Performance\ Data\\performance_clean.csv") %>% 
+  mutate(Event = factor(Event, 
+                 levels=c("100m","800m","1600m","High Jump", "Pole Vault"))) %>% 
+  filter(!(Event=="100m"& (Mark>20|Mark<9)),
+         !(Event == "High Jump" & (Mark > 2.5)),
+         !(Event == "Pole Vault" & (Mark > 5.7)),
+         !(Event=="1600m"& (Mark>400|Mark<220) ),
+         !(Event=="800m"& (Mark>175|Mark<100) ),
+         Year > 1880) %>% 
+  distinct()
+
+#load("Control Data/income_2019.rda")
+
+
+#######################################################
+## Descriptive Statistics
+#######################################################
+## TABLES ##
+
+# Overall participation gap: 19.3650
+data.analysis %>% 
+  summarize(avg = mean(Participation.Pct.Diff, na.rm=T))
+
+# Participation Percent Diff by State
+participation.table <-
+  data.analysis %>% 
+  select(State, Year, Participation.Boys, Participation.Girls, Participation.Pct.Diff) %>% 
+  distinct() %>% 
+  group_by(State) %>% 
+  summarize(`Average` = mean(Participation.Pct.Diff, na.rm=T),
+            Min. = min(Participation.Pct.Diff, na.rm=T),
+            Max. = max(Participation.Pct.Diff, na.rm=T),
+            `Std. Dev.` = sd(Participation.Pct.Diff, na.rm=T),
+            `Avg. Girls' Participation` = mean(Participation.Girls, na.rm=T),
+            `Avg. Boys' Participation` = mean(Participation.Boys, na.rm=T)) %>% 
+  mutate_if(is.numeric, round, digits=3)
+write.csv(participation.table, "Figures/table_participation_pctdiff.csv", row.names=F)
+
+# Participation Boys to Girls Ratio
+participation.table <-
+  data.analysis %>% 
+  select(State, Year, Participation.Boys, Participation.Girls, Boys.to.girls.ratio) %>% 
+  distinct() %>% 
+  group_by(State) %>% 
+  summarize(`Average` = mean(Boys.to.girls.ratio, na.rm=T),
+            Min. = min(Boys.to.girls.ratio, na.rm=T),
+            Max. = max(Boys.to.girls.ratio, na.rm=T),
+            `Std. Dev.` = sd(Boys.to.girls.ratio, na.rm=T)) %>% 
+  mutate_if(is.numeric, round, digits=3)
+write.csv(participation.table, "Figures/table_participation_btgratio.csv", row.names=F)
+#Boys = mean(Participation.Boys, na.rm=T)
+#Girls = mean(Participation.Girls, na.rm=T)
+
+# Participation by Time Period
+participation.table <-
+  data.analysis %>% 
+  select(State, Year, Participation.Boys, Participation.Girls, Boys.to.girls.ratio) %>% 
+  mutate(`Time Period` = cut(Year,breaks=c(1978,1984,1989,1994,1999,2004,2009,2014,2019))) %>% 
+  distinct() %>% 
+  group_by(`Time Period`) %>% 
+  summarize(`Average` = mean(Boys.to.girls.ratio, na.rm=T),
+            Min. = min(Boys.to.girls.ratio, na.rm=T),
+            Max. = max(Boys.to.girls.ratio, na.rm=T),
+            `Std. Dev.` = sd(Boys.to.girls.ratio, na.rm=T)) %>% 
+  mutate_if(is.numeric, round, digits=3)
+write.csv(participation.table, "Figures/table_participation_time_btgratio.csv", row.names=F)
+
+# Participation Pct Diff by Time Period
+participation.table <-
+  data.analysis %>% 
+  select(State, Year, Participation.Boys, Participation.Girls, Participation.Pct.Diff) %>% 
+  mutate(`Time Period` = cut(Year,breaks=c(1978,1984,1989,1994,1999,2004,2009,2014,2019))) %>% 
+  distinct() %>% 
+  group_by(`Time Period`) %>% 
+  summarize(`Average` = mean(Participation.Pct.Diff, na.rm=T),
+            Min. = min(Participation.Pct.Diff, na.rm=T),
+            Max. = max(Participation.Pct.Diff, na.rm=T),
+            `Std. Dev.` = sd(Participation.Pct.Diff, na.rm=T)) %>% 
+  mutate_if(is.numeric, round, digits=3)
+write.csv(participation.table, "Figures/table_participation_time_pctdiff.csv", row.names=F)
+
+# Participation Totals by gender
+participation.table <-
+  data.analysis.2 %>% 
+  select(State, Year, Gender, Participation) %>% 
+  distinct() %>% 
+  group_by(Gender) %>% 
+  summarize(`Average` = mean(Participation, na.rm=T),
+            Min. = min(Participation, na.rm=T),
+            Med. = median(Participation, na.rm=T),
+            Max. = max(Participation, na.rm=T),
+            `Std. Dev.` = sd(Participation, na.rm=T)) %>% 
+  mutate_if(is.numeric, round, digits=3)
+write.csv(participation.table, "Figures/table_participation_totals_gender.csv", row.names=F)
+
+# Performance Diff by Event
+perf.table <-
+  data.analysis %>% 
+  select(State, Year, Event, Mark.Boys, Mark.Girls, Mark.Pct.Diff) %>% 
+  distinct() %>% 
+  group_by(Event) %>%
+  summarize(`Average (% Diff.)` = mean(Mark.Pct.Diff, na.rm=T),
+            `Min. (% Diff.)` = min(Mark.Pct.Diff, na.rm=T),
+            `Max. (% Diff.)` = max(Mark.Pct.Diff, na.rm=T),
+            `Std. Dev. (% Diff.)` = sd(Mark.Pct.Diff, na.rm=T),
+            `Avg. Girls' Mark` = mean(Mark.Girls, na.rm=T),
+            `Avg. Boys' Mark` = mean(Mark.Boys, na.rm=T),
+            `Avg. Mark Boys-Girls` = `Avg. Girls' Mark`-`Avg. Boys' Mark`) %>% 
+  mutate_if(is.numeric, round, digits=3)
+write.csv(perf.table, "Figures/table_performance_pctdiff.csv", row.names=F)
+
+data.analysis %>% 
+  select(State, Year, Event, Mark.Boys, Mark.Girls, Mark.Pct.Diff) %>% 
+  distinct() %>% 
+  group_by(Event) %>% 
+  summarize(Avg.G = mean(Mark.Girls, na.rm=T),
+            Avg.B = mean(Mark.Boys, na.rm=T),
+            Avg.Diff = (Avg.B-Avg.G)/((Avg.G+Avg.B)/2)*100)
+
+pv.start <- data.analysis.2 %>% 
+  filter(Gender=="Girls", Event=="Pole Vault", !is.na(Mark)) %>% 
+  group_by(State) %>% 
+  summarize(Year = min(Year)) %>% 
+  ungroup() %>% 
+  summarize(`Average` = mean(Year, na.rm=T),
+            Min. = min(Year, na.rm=T),
+            Max. = max(Year, na.rm=T),
+            `Std. Dev.` = sd(Year, na.rm=T)) %>% 
+  mutate_if(is.numeric, round, digits=3)
+write.csv(pv.start, "Figures/table_pv_startingyear.csv", row.names=F)
+
+## CHARTS ##
+#data.analysis.2 %>% 
+ # filter(!(State=="Kansas"&Year<=1981)) %>% 
+ # ggplot(aes(x=Year, y=Participation.Rate
+#            ))+
+ # geom_point(alpha=0.5)+
+#  geom_smooth(method="lm")+
+#  facet_wrap(~Gender)
+
+# Average Performance over time by event, gender
+data.analysis.2 %>% 
+  drop_na(Event) %>% 
+  group_by(Event, Gender, Year) %>% 
+  summarize(Mark = mean(Mark, na.rm=T)) %>% 
+  ggplot(aes(x=Year, y=Mark, color=Gender))+
+  geom_line()+
+  scale_color_manual(values=c(
+    Girls="#F8766D", Boys="#00BFC4"))+
+  facet_wrap(~Event, scales="free_y")+
+  labs(title = "Average Winning Performance by Gender, 1979-2019",
+       x="Year",
+       y="Mark (sec, m)")
+ggsave(last_plot(),
+       filename="avgperf-year-all.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Average Performance over time by event, gender by standard y-axes
+data.analysis.2 %>% 
+  drop_na(Event) %>% 
+  ggplot(aes(x=Year, y=Mark.Standard, color=Gender))+
+  geom_point(alpha=0.35, size=1)+
+  scale_color_manual(values=c(
+    Girls="#F8766D", Boys="#00BFC4"))+
+  stat_summary(geom="line", fun.y="mean", size=1)+
+  #geom_function(aes(y=mean(Mark)), fun.y="mean")+
+  # scale_color_manual(values=c(
+  #  Girls="#EE584D", Boys="#0090A0"))+
+  facet_wrap(~Event)+
+  labs(title = "Winning Performances by Gender, 1979-2019",
+       x="Year",
+       y="Mark (sec, m)")
+ggsave(last_plot(),
+       filename="avgperf-year-all.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# All Performance with average over time by event, gender
+data.analysis.2 %>% 
+  drop_na(Event) %>% 
+  ggplot(aes(x=Year, y=Mark, color=Gender))+
+  geom_point(alpha=0.35, size=1)+
+  scale_color_manual(values=c(
+    Girls="#F8766D", Boys="#00BFC4"))+
+  stat_summary(geom="line", fun.y="mean", size=1)+
+  #geom_function(aes(y=mean(Mark)), fun.y="mean")+
+ # scale_color_manual(values=c(
+  #  Girls="#EE584D", Boys="#0090A0"))+
+  facet_wrap(~Event, scales="free_y")+
+  labs(title = "Winning Performances by Gender, 1979-2019",
+       x="Year",
+       y="Mark (sec, m)")
+ggsave(last_plot(),
+       filename="allperf-year-all.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# All years all Performance with average over time by event, gender
+performance %>% 
+  drop_na(Event) %>% 
+  ggplot(aes(x=Year, y=Mark, color=Gender))+
+  geom_point(alpha=0.12, size=0.9)+
+  scale_color_manual(values=c(
+    Girls="#F8766D", Boys="#00BFC4"))+
+  scale_x_continuous(breaks=c(1900,1920,1940,
+                              1960,1980,2000,2020))+
+  stat_summary(geom="line", fun.y="mean", size=1.2)+
+  facet_wrap(~Event, scales="free_y")+
+  labs(title = "High School Track and Field State Champions, 1893-2019",
+       x="Year",
+       y="Mark (sec, m)")
+ggsave(last_plot(),
+       filename="allperf-allyears.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Black and White All Performance with average over time by event, gender
+data.analysis.2 %>% 
+  drop_na(Event) %>% 
+  ggplot(aes(x=Year, y=Mark, shape=Gender))+
+  geom_point(alpha=0.5, size=1)+
+  stat_summary(geom="line", fun.y="mean", size=1)+
+  #geom_function(aes(y=mean(Mark)), fun.y="mean")+
+  # scale_color_manual(values=c(
+  #  Girls="#EE584D", Boys="#0090A0"))+
+  facet_wrap(~Event, scales="free_y")+
+  labs(title = "Winning Performances by Gender, 1979-2019",
+       x="Year",
+       y="Mark (sec, m)") +
+  theme_minimal()
+ggsave(last_plot(),
+       filename="allperf-year-all-bw.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# average z-scores chagne in percent difference for all events on one chart
+data.analysis.2 %>% 
+  drop_na(Event) %>% 
+  select(State, Year, Event, Gender, Mark.Standard) %>% 
+  pivot_wider(names_from = Gender, values_from=Mark.Standard) %>% 
+  mutate(Pct.Diff = (Boys - Girls)/((Boys+Girls)/2)) %>% 
+  #filter(Pct.Diff < 8000) %>% 
+  ggplot(aes(x=Year, y=Pct.Diff, color=Event))+
+  geom_point(alpha=0.35, size=1)+
+  stat_summary(geom="line", fun.y="mean", size=1)+
+  #geom_function(aes(y=mean(Mark)), fun.y="mean")+
+  # scale_color_manual(values=c(
+  #  Girls="#EE584D", Boys="#0090A0"))+
+  #facet_wrap(~Event, scales="free_y")+
+  labs(title = "Gender Gap in Winning Performances, 1979-2019",
+       x="Year",
+       y="Gender Gap (Pct. Diff.)")
+ggsave(last_plot(),
+       filename="perfgap-year-zscore.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# average z-scores chagne in percent difference for all events on one chart
+data.analysis.2 %>% 
+  drop_na(Event) %>% 
+  select(State, Year, Event, Gender, Mark) %>% 
+  pivot_wider(names_from = Gender, values_from=Mark) %>% 
+  mutate(Pct.Diff = (Boys - Girls)/((Boys+Girls)/2) * 100,
+         Pct.Diff = ifelse (Event %in% c("100m","800m","1600m"),
+                            Pct.Diff * -1,
+                            Pct.Diff)) %>% 
+  #filter(Pct.Diff < 8000) %>%
+  ggplot(aes(x=Year, y=Pct.Diff, color=Event))+
+  geom_point(alpha=0.35, size=1)+
+  stat_summary(geom="line", fun.y="mean", size=1)+
+  #geom_function(aes(y=mean(Mark)), fun.y="mean")+
+  # scale_color_manual(values=c(
+  #  Girls="#EE584D", Boys="#0090A0"))+
+  #facet_wrap(~Event, scales="free_y")+
+  labs(title = "Gender Gap in Winning Performances, 1979-2019",
+       x="Year",
+       y="Gender Gap (Pct. Diff.)")
+ggsave(last_plot(),
+       filename="perfgap-year-raw.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# All years chagne in percent difference for all events on one chart
+performance %>% 
+  drop_na(Event) %>% 
+  select(State, Year, Event, Class, Gender, Mark) %>% 
+  group_by(State, Year, Event, Gender) %>% 
+  summarize(Mark = mean(Mark)) %>% 
+  ungroup() %>% 
+  filter(Year >= 1966) %>% 
+  pivot_wider(names_from = Gender, values_from=Mark) %>% 
+  mutate(Pct.Diff = (Boys - Girls)/((Boys+Girls)/2) * 100,
+         Pct.Diff = ifelse (Event %in% c("100m","800m","1600m"),
+                            Pct.Diff * -1,
+                            Pct.Diff)) %>% 
+  #filter(Pct.Diff < 8000) %>%
+  ggplot(aes(x=Year, y=Pct.Diff, color=Event))+
+  geom_point(alpha=0.35, size=1)+
+  stat_summary(geom="line", fun.y="mean", size=1)+
+  labs(title = "Gender Gap in Winning Performances, 1966-2019",
+       x="Year",
+       y="Gender Gap (Pct. Diff.)")
+ggsave(last_plot(),
+       filename="perfgap-allyears-raw.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# All years -80years chagne in percent difference for all events on one chart
+performance %>% 
+  drop_na(Event) %>% 
+  select(State, Year, Event, Class, Gender, Mark) %>% 
+  mutate(Year = ifelse(Gender == "Boys",
+                       Year + 75,
+                       Year)) %>% 
+  group_by(State, Year, Event, Gender) %>% 
+  summarize(Mark = mean(Mark)) %>% 
+  ungroup() %>% 
+  filter(Year >= 1966, Year <=2019) %>% 
+  pivot_wider(names_from = Gender, values_from=Mark) %>% 
+  mutate(Pct.Diff = (Boys - Girls)/((Boys+Girls)/2) * 100,
+         Pct.Diff = ifelse (Event %in% c("100m","800m","1600m"),
+                            Pct.Diff * -1,
+                            Pct.Diff)) %>% 
+  #filter(Pct.Diff < 8000) %>%
+  ggplot(aes(x=Year, y=Pct.Diff, color=Event))+
+  geom_point(alpha=0.35, size=1)+
+  stat_summary(geom="line", fun.y="mean", size=1)+
+  labs(title = "Gender Gap in Winning Performances, -75 years",
+       x="Year",
+       y="Gender Gap (Pct. Diff.)")
+ggsave(last_plot(),
+       filename="perfgap-yearshifted-raw.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Boys to girls ratio over time
+data.analysis %>% 
+  drop_na(Event) %>% 
+  ggplot(aes(x=Year, y=Boys.to.girls.ratio))+
+  geom_point(alpha=0.5, size=2)+
+  geom_smooth(method="lm")+
+  labs(title = "Gender Representation in Track and Field Participants, 1979-2019",
+       x="Year",
+       y="Boys-to-Girls Ratio")
+ggsave(last_plot(),
+       filename="ratio-year.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Boys to girls ratio over time by state
+data.analysis %>% 
+  drop_na(Event) %>% 
+  ggplot(aes(x=Year, y=Boys.to.girls.ratio, color=State))+
+  geom_point(alpha=0.5, size=1.5)+
+  geom_smooth(method="lm")+
+  labs(title = "Gender Gap in Track and Field Participation, 1979-2019",
+       x="Year",
+       y="Boys-to-Girls Ratio")
+ggsave(last_plot(),
+       filename="ratio-year-bystate.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Boys to girls ratio over time by state with facets
+data.analysis %>% 
+  drop_na(Event) %>% 
+  drop_na(Boys.to.girls.ratio) %>% 
+  ggplot(aes(x=Year, y=Boys.to.girls.ratio))+
+  geom_line(alpha=1)+
+  geom_line(aes(y=1), color="red", alpha=0.5)+
+  scale_x_continuous(breaks=c(1980,2000,2020))+
+  scale_y_continuous(trans="log10")+
+  #geom_smooth(method="lm")+
+  facet_wrap(~State)+
+  labs(title = "Gender Gap in Track and Field Participation, 1979-2019",
+       x="Year",
+       y="Boys-to-Girls Ratio")
+ggsave(last_plot(),
+       filename="ratio-year-state-facet-refline.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Participation Pct Diff over time by state with facets
+data.analysis %>% 
+  drop_na(Event) %>% 
+  drop_na(Participation.Pct.Diff) %>% 
+  ggplot(aes(x=Year, y=Participation.Pct.Diff))+
+  geom_line(alpha=1)+
+  geom_line(aes(y=0), color="red", alpha=0.5)+
+  scale_x_continuous(breaks=c(1980,2000,2020))+
+  #scale_y_continuous(trans="log10")+
+  #geom_smooth(method="lm")+
+  facet_wrap(~State)+
+  labs(title = "Gender Gap in Track and Field Participation, 1979-2019",
+       x="Year",
+       y="Percent Difference")
+ggsave(last_plot(),
+       filename="pct-year-state-facet-refline.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Performance Pct Diff over time by state with facets
+data.analysis %>% 
+  drop_na(Event) %>% 
+  mutate(
+    Mark.Pct.Diff = ifelse(Event %in% c("100m","800m","1600m"),
+                           Mark.Pct.Diff * -1,
+                           Mark.Pct.Diff)
+  ) %>% 
+  #filter(Event=="Pole Vault") %>% 
+  drop_na(Mark.Pct.Diff) %>% 
+  ggplot(aes(x=Year, y=Mark.Pct.Diff, color=Event))+
+  geom_line(alpha=1)+
+  geom_line(aes(y=0), color="red", alpha=0.5)+
+  scale_x_continuous(breaks=c(1980,2000,2020))+
+  #scale_y_continuous(trans="log10")+
+  #geom_smooth(method="lm")+
+  facet_wrap(~State)+
+  labs(title = "Gender Gap in Track and Field Performance, 1979-2019",
+       x="Year",
+       y="Percent Difference")
+  ggsave(last_plot(),
+       filename="perf-pct-year-state-facet.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Raw participation over time
+data.analysis.2 %>% 
+  select(Year, Participation.Thousands, State, Gender) %>% 
+  distinct() %>% 
+  ggplot(aes(x=Year, y=Participation.Thousands, color=Gender))+
+  geom_line(alpha=1)+
+  scale_x_continuous(breaks=c(1980,2000,2020))+
+  scale_color_manual(values=c(
+    Girls="#F8766D", Boys="#00BFC4"))+
+  #geom_smooth(method="lm")+
+  facet_wrap(~State, scale="free_y")+
+  labs(title = "Track and Field Participation by State, 1979-2019",
+       x="Year",
+       y="Participants (Thousands)")
+ggsave(last_plot(),
+       filename="raw-year-state.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Participation to performance, by state and gender
+data.analysis.2 %>% 
+  #filter(Event == "100m") %>% 
+  select(Year, Participation.Thousands, Mark.Standard, State, Gender) %>% 
+  distinct() %>% 
+  ggplot(aes(x=Participation.Thousands, y=Mark.Standard, color=Gender))+
+  geom_point(alpha=0.5, size=1)+
+  #scale_x_continuous(breaks=c(1980,2000,2020))+
+  scale_color_manual(values=c(
+    Girls="#F8766D", Boys="#00BFC4"))+
+  geom_smooth(method="lm")+
+  facet_wrap(~State, scale="free_x")+
+  labs(title = "Combined Performance (all events) by Total Participation, 1979-2019",
+       x="Participants (Thousands)",
+       y="Winning Performance (Standard Deviations)")
+ggsave(last_plot(),
+       filename="rawparticipation-performance-combined.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Participation to performance, by event and gender
+data.analysis.2 %>% 
+  #filter(Event == "100m") %>% 
+  select(Year, Participation.Thousands, Mark, Event, Gender) %>% 
+  distinct() %>% 
+  ggplot(aes(x=Participation.Thousands, y=Mark, color=Gender))+
+  geom_point(alpha=0.35, size=1)+
+  #scale_x_continuous(breaks=c(1980,2000,2020))+
+  scale_color_manual(values=c(
+    Girls="#F8766D", Boys="#00BFC4"))+
+  geom_smooth(method="lm")+
+  #stat_summary_bin(geom="line", fun.y="mean", binwidth=1, size=1)+
+  facet_wrap(~Event, scale="free_y")+
+  labs(title = "Winning Performances by Total Participation, 1979-2019",
+       x="Participants (Thousands)",
+       y="Mark (m, sec)")
+ggsave(last_plot(),
+       filename="rawparticipation-performance-event.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Black and White Participation to performance, by event and gender
+data.analysis.2 %>% 
+  #filter(Event == "100m") %>% 
+  select(Year, Participation.Thousands, Mark, Event, Gender) %>% 
+  distinct() %>% 
+  ggplot(aes(x=Participation.Thousands, y=Mark, shape=Gender))+
+  geom_point(alpha=0.5, size=1)+
+  #scale_x_continuous(breaks=c(1980,2000,2020))+
+  geom_smooth(method="lm", color="black")+
+  #stat_summary_bin(geom="line", fun.y="mean", binwidth=1, size=1)+
+  facet_wrap(~Event, scale="free_y")+
+  labs(title = "Winning Performances by Total Participation, 1979-2019",
+       x="Participants (Thousands)",
+       y="Mark (m, sec)") +
+  theme_minimal()
+ggsave(last_plot(),
+       filename="rawparticipation-performance-event=bw.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Relative Participation to performance, by state and gender
+data.analysis %>% 
+  mutate(Mark.Pct.Diff = ifelse(Event %in% c("100m","800m","1600m"),
+                                Mark.Pct.Diff * -1,
+                                Mark.Pct.Diff)) %>% 
+  #filter(Event =="100m") %>% 
+  select(Year, Event, Participation.Pct.Diff, Mark.Pct.Diff, State) %>% 
+  #distinct() %>% 
+  ggplot(aes(x=Participation.Pct.Diff, y=Mark.Pct.Diff, color=Event))+
+  geom_point(alpha=0.75)+
+  #stat_summary(geom="line", fun.y="mean", size=1)+
+  geom_smooth(method="lm", size=0.75)+
+  facet_wrap(~State, scale="free_x")+
+  labs(title = "Performance (all events) by Participation Difference",
+       x="Participation Gap (Percent Difference)",
+       y="Winning Performance Gap (Percent Difference)")
+ggsave(last_plot(),
+       filename="pctparticipation-performance-combined.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+# Relative Participation to performance, by event and gender
+data.analysis %>% 
+  #mutate(Mark = ifelse(Event %in% c("100m","800m","1600m"),
+  #                              Mark.Pct.Diff * -1,
+  #                              Mark.Pct.Diff)) %>% 
+  #filter(Event =="100m") %>% 
+  select(Year, Event, Participation.Pct.Diff, Mark.Pct.Diff, State) %>% 
+  #distinct() %>% 
+  ggplot(aes(x=Participation.Pct.Diff, y=Mark.Pct.Diff, color=Year))+
+  geom_point(alpha=0.75, size=1.5)+
+  #stat_summary(geom="line", fun.y="mean", size=1)+
+  geom_smooth(method="lm", size=0.75)+
+  facet_wrap(~Event, scale="free_y")+
+  labs(title = "Gender Gaps in Participation and Performance",
+       x="Participation Gap (Percent Difference)",
+       y="Winning Performance Gap (Percent Difference)")
+ggsave(last_plot(),
+       filename="pctparticipation-performance-event.png",
+       path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+       width=850, height=550, unit="px",
+       dpi=100)
+
+#data.analysis %>% 
+ # group_by(Event, Boys.to.girls.ratio < 1.5) %>% 
+  #summarize(Average.diff = mean(Velocity.Pct.Difference, na.rm=T))
+################################################################################
+# REGRESSION ANALYSES
+################################################################################
+
+# State Fixed Effects
+
+fe <- data.analysis %>%
+  filter(Event=="100m") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State,
+        data = .)
+fe2 <- data.analysis %>%
+  filter(Event=="100m") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State,
+        data = .)
+fe3 <- data.analysis %>%
+  filter(Event=="800m") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State,
+        data = .)
+fe4 <- data.analysis %>%
+  filter(Event=="800m") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State,
+        data = .)
+fe5 <- data.analysis %>%
+  filter(Event=="1600m") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State ,
+        data = .)
+fe6 <- data.analysis %>%
+  filter(Event=="1600m") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State ,
+        data = .)
+fe7 <- data.analysis %>%
+  filter(Event=="High Jump") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State,
+        data = .)
+fe8 <- data.analysis %>%
+  filter(Event=="High Jump") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State,
+        data = .)
+fe9 <- data.analysis %>%
+  filter(Event=="Pole Vault") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State,
+        data = .)
+fe10 <- data.analysis %>%
+  filter(Event=="Pole Vault") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State,
+        data = .)
+huxreg("100m"=fe," "=fe2,"800m"=fe3,"  "=fe4,"1600m"=fe5,"   "=fe6) %>% 
+quick_docx( file="Figures/regression-abs-runs.docx")
+huxreg("High Jump"=fe7," "=fe8,"Pole Vault"=fe9,"  "=fe10) %>% 
+  quick_docx( file="Figures/regression-abs-jumps.docx")
+
+# Relative - pct diff
+m1 <- data.analysis %>% 
+  filter(Event=="100m") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+m2 <- data.analysis %>% 
+  filter(Event=="800m") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+m3<-data.analysis %>% 
+  filter(Event=="1600m") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+m4<-data.analysis %>% 
+  filter(Event=="High Jump") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+m5<-data.analysis %>% 
+  filter(Event=="Pole Vault") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+huxreg("100m"=m1,"800m"=m2,"1600m"=m3,"High Jump"=m4,"Pole Vault"=m5) %>% 
+quick_docx( file="Figures/regression-relative-pct.docx")
+
+# Standardized Marks, Raw numbers
+s1 <- data.analysis.2 %>% 
+  filter(Gender=="Girls") %>% 
+  feols(Mark.Standard ~ Participation.Thousands + Event | State, data=.) 
+s2 <- data.analysis.2 %>% 
+  filter(Gender=="Boys") %>% 
+  feols(Mark.Standard ~ Participation.Thousands + Event | State, data=.) 
+huxreg("Girls"=s1, "Boys"=s2)
+
+# Diff total, flipping axis of running events
+s3 <- data.analysis %>% 
+  mutate(Mark.Pct.Diff = ifelse(Event %in% c("100m","800m","1600m"),
+                                Mark.Pct.Diff * -1,
+                                Mark.Pct.Diff)) %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff + Event | State, data=.) 
+huxreg("No. Girls"=s1,"No. Boys"=s2,"Gender Gap"=s3) %>% 
+quick_docx( file="Figures/regression-standardized-all.docx")
+
+## Interaction effects models
+i1 <- data.analysis.2 %>% 
+  feols(Mark.Standard ~ Participation.Thousands * Gender + Event)
+i2<-data.analysis.2 %>% 
+  filter(Event=="100m") %>% 
+  feols(Mark ~ Participation.Thousands * Gender | State, data=.) 
+i3<-data.analysis.2 %>% 
+  filter(Event=="800m") %>% 
+  feols(Mark ~ Participation.Thousands * Gender | State, data=.)
+i4<-data.analysis.2 %>% 
+  filter(Event=="1600m") %>% 
+  feols(Mark ~ Participation.Thousands * Gender | State, data=.) 
+i5<-data.analysis.2 %>% 
+  filter(Event=="High Jump") %>% 
+  feols(Mark ~ Participation.Thousands * Gender | State, data=.) 
+i6<-data.analysis.2 %>% 
+  filter(Event=="Pole Vault") %>% 
+  feols(Mark ~ Participation.Thousands * Gender | State, data=.) 
+huxreg("100m"=i2,"800m"=i3,"1600m"=i4, "High Jump"=i5,"Pole Vault"=i6)%>% 
+  quick_docx( file="Figures/regression-interaction-events.docx")
+huxreg("100m"=i2,"800m"=i3,"1600m"=i4, "High Jump"=i5,"Pole Vault"=i6,"Std. Mark"=i1)%>% 
+  quick_docx( file="Figures/regression-interaction-all.docx")
+
+i1 <- data.analysis.2 %>% 
+  filter( !is.na(Participation.Thousands)) %>% 
+  feols(Mark.Standard ~ Gender | State, data=.)
+i2 <- data.analysis.2 %>% 
+  #filter(Event=="100m") %>% 
+  feols(Mark.Standard ~ Gender + Participation.Thousands | State, data=.)
+i3 <- data.analysis.2 %>% 
+  #filter(Event=="100m") %>% 
+  feols(Mark.Standard ~ Gender * Participation.Thousands | State, data=.)
+i4 <- data.analysis.2 %>% 
+  #filter(Event=="100m") %>% 
+  feols(Mark.Standard ~ Gender * Participation.Thousands + Event | State, data=.)
+huxreg(i1,i2,i3,i4)
+###########################################################################
+# END of relevant code that is used in thesis
+###########################################################################
+###########################################################################
+###########################################################################
+
+# Relative - Boys-to-girls Ratio
+m1 <- data.analysis %>% 
+  filter(Event=="100m") %>% 
+  feols(Mark.Pct.Diff ~ Boys.to.girls.ratio | State, data=.) 
+m2 <- data.analysis %>% 
+  filter(Event=="800m") %>% 
+  feols(Mark.Pct.Diff ~ Boys.to.girls.ratio | State, data=.) 
+m3<-data.analysis %>% 
+  filter(Event=="1600m") %>% 
+  feols(Mark.Pct.Diff ~ Boys.to.girls.ratio | State, data=.) 
+m4<-data.analysis %>% 
+  filter(Event=="High Jump") %>% 
+  feols(Mark.Pct.Diff ~ Boys.to.girls.ratio | State, data=.) 
+m5<-data.analysis %>% 
+  filter(Event=="Pole Vault") %>% 
+  feols(Mark.Pct.Diff ~ Boys.to.girls.ratio | State, data=.) 
+huxreg("100m"=m1,"800m"=m2,"1600m"=m3,"High Jump"=m4,"Pole Vault"=m5) %>% 
+  quick_docx( file="Figures/regression-relative-ratio.docx")
+
+data.staggered.years <- data.analysis.2 %>% 
+  pivot_longer(cols=c(Participation, Mark), names_to="Measure", values_to="Value") %>% 
+  select(State, Year, Gender, Event, Measure, Value) %>% 
+  mutate(Year = ifelse(Measure == "Participation",
+                       Year - 3,
+                       Year)
+         ) %>%
+  pivot_wider(names_from=Measure, values_from=Value) %>% 
+  mutate(Participation.Thousands = Participation/1000)
+
+m1<-data.staggered.years %>% 
+  filter(Event=="100m") %>% 
+  feols(Mark ~ Gender | State, data=.) 
+m2<-data.staggered.years %>% 
+  filter(Event=="100m") %>% 
+  feols(Mark ~ Participation.Thousands + Gender | State, data=.) 
+huxreg(m1,m2)
+
+data.staggered.years.wide <- data.staggered.years %>% 
+  select(-Participation.Thousands) %>% 
+  pivot_wider(names_from = Gender, names_sep=".", values_from = c(Participation, Mark)) %>% 
+  mutate(Participation.Pct.Diff = (Participation.Boys - Participation.Girls)/Participation.Boys *100,
+         Mark.Pct.Diff = (Mark.Boys - Mark.Girls)/((Mark.Boys+Mark.Girls)/2) *100,
+         Participation.Boys.Thousands = (Participation.Boys/1000),
+         Participation.Girls.Thousands = (Participation.Girls/1000)
+  )
+# Relative - staggered years
+m1 <- data.staggered.years.wide %>% 
+  filter(Event=="100m") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+m2 <- data.staggered.years.wide %>% 
+  filter(Event=="800m") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+m3<-data.staggered.years.wide %>% 
+  filter(Event=="1600m") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+m4<-data.staggered.years.wide %>% 
+  filter(Event=="High Jump") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+m5<-data.staggered.years.wide %>% 
+  filter(Event=="Pole Vault") %>% 
+  feols(Mark.Pct.Diff ~ Participation.Pct.Diff | State, data=.) 
+huxreg("100m"=m1,"800m"=m2,"1600m"=m3,"High Jump"=m4,"Pole Vault"=m5) #%>% 
+  quick_docx( file="Figures/regression-staggered-relative-ratio.docx")
+################################################################################
+
+
+d1<-data.analysis %>% 
+  feols(Velocity.Pct.Difference ~ Boys.to.girls.ratio + Year| State  +Event)
+d2<-data.analysis %>% 
+  feols(Velocity.Pct.Difference ~ Boys.to.girls.ratio + Participation.Boys.Thousands| State  +Event)
+huxreg(d1,d2)
+
+data.analysis %>% 
+  filter(State=="Illinois", Event=="100m") %>% 
+  ggplot(aes(x=Year, y=Mark.Boys))+
+  geom_point()
+
+state_avgs <- data.analysis.2 %>% 
+  filter(Year >= 1982) %>% 
+  group_by(State,Event,Gender) %>% 
+  summarize(Avg = mean(Mark)) %>% 
+  arrange(Avg)
+
+data.analysis %>% 
+  filter(Year > 1982, Event %in% c("100m","800m","1600m")) %>% 
+  ggplot(aes(x=Boys.to.girls.ratio, y=Velocity.Pct.Difference, color=Event)) +
+  geom_point(size=0.8)+
+  geom_smooth(method="lm")
+data.analysis %>% 
+  filter(Event == "100m") %>% 
+  ggplot(aes(x=Year, y=Boys.to.girls.ratio, color=State)) +
+  geom_line()
+data.analysis %>% 
+  drop_na(Event) %>% 
+  ggplot(aes(x=Boys.to.girls.ratio, y=Mark.Pct.Diff,color=Year)) +
+  geom_point(alpha=0.75)+
+  geom_smooth(method="lm")+
+  facet_wrap(~Event, scales="free_y")
+
+data.analysis.all %>% 
+  count(State,Year,Gender) %>% 
+  filter(n == 2)
+
+data.analysis.all %>% 
+  filter(!(Event=="100m" & Mark > 20),
+         !(Event =="800m" & Mark > 200),
+         !(Event == "High Jump" & Mark > 2.3),
+         !(Event == "Pole Vault" & Mark > 5.5)) %>% 
+  group_by(State, Year, Event, Gender) %>% 
+  summarize(Mark.avg = mean(Mark, na.rm=T),
+            Participation.Thousands = Participation.Thousands/20) %>% 
+  ungroup() %>%
+ # filter(Event == "100m", Gender=="Girls") %>% 
+#  ggplot(aes(x=Year, y=Mark.avg, size=Participation.Thousands, color=State, alpha=0.5)) +
+#  geom_line()
+filter(Event == "High Jump", !(State %in% c("Ohio", "Massachusetts"))) %>% 
+  ggplot(aes(x=Participation.Thousands, y=Mark.avg, color=State, shape=Gender))+
+  geom_point(size=1, alpha=0.5)+
+  geom_smooth(method="lm")
+
+data.analysis %>% 
+  filter(State=="Tennessee", Year>=2007, Year <=2009) %>% 
+  select(Participation.Girls, Participation.Boys) %>% 
+  distinct()
+
+g07 <-filter(data.analysis, State=="Tennessee", Year ==2007)$Participation.Girls[[1]]
+g09 <-filter(data.analysis, State=="Tennessee", Year ==2009)$Participation.Girls[[1]]
+
+#data.analysis <- data.analysis %>% 
+#  mutate(Participation.Girls = ifelse(State=="Tennessee" & Year==2008,
+#                                      (g07+g09)/2,
+#                                      Participation.Girls))
+
+#data.analysis <- data.analysis %>% 
+#  left_join(., income, by="State") %>% 
+#  filter(State != "Ohio")
+#data.analysis.2 <- data.analysis.2 %>% 
+#  left_join(., income, by="State") %>% 
+#  filter(State != "Ohio")
+
+p1 <- data.analysis.2 %>% 
+  filter(Event=="100m") %>% 
+  plm(Mark ~ Participation.Thousands+Gender, data=., model="random")
+huxreg(p1)
+
+# Raw participation numbers ~ Mark
+p1g <- data.analysis %>%
+  filter(Event=="100m") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="random")
+p1b <- data.analysis %>%
+  filter(Event=="100m") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="random")
+p2g <- data.analysis %>%
+  filter(Event=="800m") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="random")
+p2b <- data.analysis %>%
+  filter(Event=="800m") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="random")
+p3g <- data.analysis %>%
+  filter(Event=="1600m") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="random")
+p3b <- data.analysis %>%
+  filter(Event=="1600m") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="random")
+huxreg(p1g,p1b,p2g,p2b,p3g,p3b)  
+p4g <- data.analysis %>%
+  filter(Event=="High Jump") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="random")
+p4b <- data.analysis %>%
+  filter(Event=="High Jump") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="random")
+p5g <- data.analysis %>%
+  filter(Event=="Pole Vault") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="random")
+p5b <- data.analysis %>%
+  filter(Event=="Pole Vault") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="random")
+huxreg(p4g,p4b,p5g,p5b)
+
+# Raw participation numbers ~ Mark : within effects
+p1g <- data.analysis %>%
+  filter(Event=="100m") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="within")
+p1b <- data.analysis %>%
+  filter(Event=="100m") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="within")
+p2g <- data.analysis %>%
+  filter(Event=="800m") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="within")
+p2b <- data.analysis %>%
+  filter(Event=="800m") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="within")
+p3g <- data.analysis %>%
+  filter(Event=="1600m") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="within")
+p3b <- data.analysis %>%
+  filter(Event=="1600m") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="within")
+huxreg(p1g,p1b,p2g,p2b,p3g,p3b)  
+p4g <- data.analysis %>%
+  filter(Event=="High Jump") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="within")
+p4b <- data.analysis %>%
+  filter(Event=="High Jump") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="within")
+p5g <- data.analysis %>%
+  filter(Event=="Pole Vault") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="within")
+p5b <- data.analysis %>%
+  filter(Event=="Pole Vault") %>%   
+  plm(Mark.Boys ~ Participation.Boys.Thousands, data=., model="within")
+huxreg(p4g,p4b,p5g,p5b)
+
+ag1 <- data.analysis.all %>%
+  filter(Event=="100m", Gender=="Girls") %>%   
+  plm(Mark ~ Participation.Thousands, data=., model="within")
+ab1 <- data.analysis.all %>%
+  filter(Event=="100m", Gender=="Boys") %>%   
+  plm(Mark ~ Participation.Thousands, data=., model="within")
+huxreg(ag1,ab1)
+
+m1 <- data.analysis %>% 
+  filter(Event=="100m") %>% 
+  plm(Mark.Pct.Diff ~ Participation.Pct.Diff, data=., model="random") 
+m2 <- data.analysis %>% 
+  filter(Event=="800m") %>% 
+  plm(Mark.Pct.Diff ~ Participation.Pct.Diff, data=., model="random") 
+m3<-data.analysis %>% 
+  filter(Event=="1600m") %>% 
+  plm(Mark.Pct.Diff ~ Participation.Pct.Diff, data=., model="random") 
+m4<-data.analysis %>% 
+  filter(Event=="High Jump") %>% 
+  plm(Mark.Pct.Diff ~ Participation.Pct.Diff, data=., model="random") 
+m5<-data.analysis %>% 
+  filter(Event=="Pole Vault") %>% 
+  plm(Mark.Pct.Diff ~ Participation.Pct.Diff, data=., model="random") 
+huxreg(m1,m2,m3,m4,m5)
+
+
+p1g <- data.analysis.2 %>%
+  filter(Gender=="Girls", Event=="100m") %>% 
+  feols(Mark ~ Participation.Rate | State, data=.)
+p1b <- data.analysis.2 %>%
+  filter(Gender=="Boys", Event=="100m") %>%   
+  feols(Mark ~ Participation.Rate | State, data=.)
+huxreg(p1g,p1b)  
+m1 <- data.analysis.2 %>% 
+  drop_na(Participation.Rate) %>% 
+  feols(Mark.Standard ~ Gender | State, data=.)
+m2 <- data.analysis.2 %>% 
+  feols(Mark.Standard ~ Participation.Rate + Gender | State, data=.)
+m3 <- data.analysis.2 %>% 
+  drop_na(Participation.Rate) %>% 
+  feols(Mark.Standard ~ Participation.Thousands + Gender | State, data=.)
+huxreg(m1,m2,m3)
+#data |> 
+#  select(Year,State,Event) |> 
+#  distinct() |> 
+#  count(State,Event) %>% 
+#  print(n=100)
+
+data.analysis %>% 
+  filter(Event == "100m") %>% 
+  ggplot()+
+  geom_point(aes(x=Participation.Girls.Thousands, y=Mark.Girls), 
+             color="hotpink", size=1, alpha=0.5)+
+  geom_point(aes(x=Participation.Boys.Thousands, y=Mark.Boys),
+             color="blue", size=1, alpha = 0.5)+
+  geom_smooth(aes(x=Participation.Girls.Thousands, y=Mark.Girls),
+              method="lm", color="magenta")+
+  geom_smooth(aes(x=Participation.Boys.Thousands, y=Mark.Boys),
+              method="lm", color="navy")+
+  labs(title = "100 meter dash")
+
+data.analysis.2 %>% 
+  filter(Event == "100m", !(State %in% c("Ohio")),
+         !(State=="Tennessee"&Year==2008)) %>% 
+  ggplot(aes(x=Participation.Thousands, y=Mark, color=State, shape=Gender))+
+  geom_point(size=1, alpha=0.5)+
+  geom_smooth(method="lm")+
+  labs(title="100m Performance by Number of Participants",
+       x="Participation (Thousands)",
+       y="Mark (sec)")
+
+  ggsave(last_plot(),
+         filename="raw-perf-100m.png",
+         path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+         width=850, height=550, unit="px",
+         dpi=100)
+  
+  data.analysis.2 %>% 
+    filter(Event == "800m", !(State %in% c("Ohio")),
+           !(State=="Tennessee"&Year==2008)) %>% 
+    ggplot(aes(x=Participation.Thousands, y=Mark, color=State, shape=Gender))+
+    geom_point(size=1, alpha=0.5)+
+    geom_smooth(method="lm")+
+    labs(title="800m Performance by Number of Participants",
+         x="Participants (Thousands)",
+         y="Mark (sec)")
+  
+  ggsave(last_plot(),
+         filename="raw-perf-800m.png",
+         path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+         width=850, height=550, unit="px",
+         dpi=100)
+  
+  data.analysis.2 %>% 
+    filter(Event == "1600m", !(State %in% c("Ohio")),
+           !(State=="Tennessee"&Year==2008)) %>% 
+    ggplot(aes(x=Participation.Thousands, y=Mark, color=State, shape=Gender))+
+    geom_point(size=1, alpha=0.5)+
+    geom_smooth(method="lm")+
+    labs(title="1600m Performance by Number of Participants",
+         x="Participants (Thousands)",
+         y="Mark (sec)")
+  
+  ggsave(last_plot(),
+         filename="raw-perf-1600m.png",
+         path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+         width=850, height=550, unit="px",
+         dpi=100)
+  
+  data.analysis.2 %>% 
+    filter(Event == "High Jump", !(State %in% c("Ohio")),
+           !(State=="Tennessee"&Year==2008)) %>% 
+    ggplot(aes(x=Participation.Thousands, y=Mark, color=State, shape=Gender))+
+    geom_point(size=1, alpha=0.5)+
+    geom_smooth(method="lm")+
+    labs(title="High Jump Performance by Number of Participants",
+         x="Participants (Thousands)",
+         y="Mark (m)")
+  
+  ggsave(last_plot(),
+         filename="raw-perf-hj.png",
+         path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+         width=850, height=550, unit="px",
+         dpi=100)
+  
+  data.analysis.2 %>% 
+    filter(Event == "Pole Vault", !(State %in% c("Ohio")),
+           !(State=="Tennessee"&Year==2008)) %>% 
+    ggplot(aes(x=Participation.Thousands, y=Mark, color=State, shape=Gender))+
+    geom_point(size=1, alpha=0.5)+
+    geom_smooth(method="lm")+
+    labs(title="Pole Vault Performance by Number of Participants",
+         x="Participants (Thousands)",
+         y="Mark (m)")
+  
+  ggsave(last_plot(),
+         filename="raw-perf-pv.png",
+         path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+         width=850, height=550, unit="px",
+         dpi=100)
+
+  data.analysis.2 %>% 
+    filter( !(State %in% c("Ohio")),
+           !(State=="Tennessee"&Year==2008)) %>% 
+    ggplot(aes(x=Participation.Thousands, y=Mark.Standard, color=State, shape=Gender))+
+    geom_point(size=1, alpha=0.35)+
+    geom_smooth(method="lm")+
+    labs(title="Combined Performance by Number of Participants",
+         x="Participants (Thousands)",
+         y="Mark in Standard Deviations")
+  
+  ggsave(last_plot(),
+         filename="raw-perf-comb.png",
+         path="C:\\Users\\reb\\OneDrive\ -\ Colostate\\Thesis\\Figures\\",
+         width=850, height=550, unit="px",
+         dpi=100)
+
+data.analysis.2 %>% 
+  filter(Event == "800m") %>% 
+  ggplot(aes(x=Participation.Thousands, y=Mark, color=Gender))+
+  geom_point(size=1, alpha=0.5)+
+  geom_smooth(method="lm")
+
+data.analysis.2 %>% 
+  filter(Event == "1600m") %>% 
+  ggplot(aes(x=Participation.Thousands, y=Mark, color=Gender))+
+  geom_point(size=1, alpha=0.5)+
+  geom_smooth(method="lm")
+
+data.analysis.2 %>% 
+  filter(Event == "High Jump") %>% 
+  ggplot(aes(x=Participation.Thousands, y=Mark, color=Gender))+
+  geom_point(size=1, alpha=0.5)+
+  geom_smooth(method="lm")
+
+data.analysis.2 %>% 
+  filter(Event == "Pole Vault") %>% 
+  ggplot(aes(x=Participation.Thousands, y=Mark, color=Gender))+
+  geom_point(size=1, alpha=0.5)+
+  geom_smooth(method="lm") 
+
+data.analysis.2 %>% 
+  filter(Event == "800m") %>% 
+  ggplot(aes(x=Year, y=Mark, color=Gender))+
+  geom_point(size=1, alpha=0.5)+
+  geom_smooth(method="lm")  
+
+yg1 <- data.analysis.2 %>% 
+  filter(Gender == "Girls", Event=="800m") %>% 
+  plm(Mark ~ Participation.Thousands +Year, data=., model="within") 
+huxtable(yg1)
+
+p1g <- data.analysis %>%
+  filter(Event=="100m") %>% 
+  plm(Mark.Girls ~ Participation.Girls.Thousands, data=., model="within")
+
+## Two-way Fixed Effects
+
+twfe <- data.analysis %>%
+  filter(Event=="100m") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State + Year,
+              data = .)
+twfe2 <- data.analysis %>%
+  filter(Event=="100m") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State + Year,
+        data = .)
+twfe3 <- data.analysis %>%
+  filter(Event=="800m") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State + Year,
+        data = .)
+twfe4 <- data.analysis %>%
+  filter(Event=="800m") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State + Year,
+        data = .)
+twfe5 <- data.analysis %>%
+  filter(Event=="1600m") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State + Year,
+        data = .)
+twfe6 <- data.analysis %>%
+  filter(Event=="1600m") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State + Year,
+        data = .)
+twfe7 <- data.analysis %>%
+  filter(Event=="High Jump") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State + Year,
+        data = .)
+twfe8 <- data.analysis %>%
+  filter(Event=="High Jump") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State + Year,
+        data = .)
+twfe9 <- data.analysis %>%
+  filter(Event=="Pole Vault") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | State + Year,
+        data = .)
+twfe10 <- data.analysis %>%
+  filter(Event=="Pole Vault") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | State + Year,
+        data = .)
+huxreg(twfe, twfe2,twfe3,twfe4,twfe5,twfe6)
+huxreg(twfe7,twfe8,twfe9,twfe10)
+
+
+
+# Year Fixed Effects
+
+twfe <- data.analysis %>%
+  filter(Event=="100m") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | Year,
+        data = .)
+twfe2 <- data.analysis %>%
+  filter(Event=="100m") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | Year,
+        data = .)
+twfe3 <- data.analysis %>%
+  filter(Event=="800m") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | Year,
+        data = .)
+twfe4 <- data.analysis %>%
+  filter(Event=="800m") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | Year,
+        data = .)
+twfe5 <- data.analysis %>%
+  filter(Event=="1600m") %>% 
+  feols(Mark.Girls ~ Participation.Girls.Thousands | Year ,
+        data = .)
+twfe6 <- data.analysis %>%
+  filter(Event=="1600m") %>% 
+  feols(Mark.Boys ~ Participation.Boys.Thousands | Year,
+        data = .)
+huxreg(twfe, twfe2,twfe3,twfe4,twfe5,twfe6)
+
+#####################################################
+twfe <- data.analysis.2 %>% 
+  drop_na(Participation.Thousands, Schools, Students) %>% 
+  mutate(Students.Millions = Students/1000000)%>%
+  feols(Mark.Standard ~  Gender | Year + State,
+        data = .)
+twfe2 <- data.analysis.2 %>% 
+  mutate(Students.Millions = Students/1000000)%>%
+  feols(Mark.Standard ~ Participation.Thousands + Schools + Gender + Students.Millions + Per.Capita.Disposable.Personal.Income.2019 | Year + State,
+        data = .)
+huxreg(twfe, twfe2)
+
+######
+# NA Checking
+######
+data.analysis %>% 
+  select(State, Year, Event, Mark.Boys, Mark.Girls) %>% 
+  filter(is.na(Mark.Girls) | is.na(Mark.Boys))
+
+data.analysis.2 %>% 
+  select(State, Year,Gender, Event, Mark, Participation) %>% 
+  filter(is.na(Mark) | is.na(Event) | Participation==0)
+
+data.analysis %>% 
+  filter(Event == "High Jump", 
+         !is.na(Mark.Girls),
+         !is.na(Mark.Boys)) %>% 
+  distinct()%>% 
+  count(State)
+
+data.analysis.2 %>% 
+  filter(Event == "High Jump", 
+         !is.na(Participation),
+         !is.na(Mark)) %>% 
+  distinct() %>% 
+  count(State)

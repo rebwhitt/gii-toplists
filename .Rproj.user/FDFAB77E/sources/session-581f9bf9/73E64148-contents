@@ -1,0 +1,117 @@
+library(tidyverse)
+library(tabulapdf)
+library(readxl)
+library(vctrs)
+library(DescTools)
+
+## load files 
+## G:\.shortcut-targets-by-id\1YOkMWEMboZzGAZ-5raEG752oQq08xV1C\Commercial Ag Records Requests\Data\CO Data
+setwd("C:\\Users\\reb\\OneDrive - Colostate\\Commercial Ag Data\\Data\\WI\ Data\\")
+
+#rawdata <- lapply(18:23, function(i){
+#  n <- paste("PRR_027529_BCE_agriculture_various_sales_FY",i,".pdf", sep="")
+#  extract_tables(n) 
+#}) 
+
+rawdata <- lapply(18:23, function(i){
+  n <- paste("Raw\ Data\\PRR_027529_BCE_agriculture_various_sales_FY",i,".xlsx", sep="")
+  read_excel(n) 
+}) %>% 
+  bind_rows(.id="df")
+
+#rawdata[[4]][[3]]$`Check #` = as.character(rawdata[[4]][[3]]$`Check #`)
+
+cleandata <- rawdata %>% 
+  rename("...1" = 2) %>% 
+  mutate(...2 = coalesce(...2, `Correctional Farms Check Receipt Log`),
+        Receipt.No = ifelse(!is.na(`Receipt #`) & str_detect(`Receipt #`, "^([0-9\\.]+||10/7/3301)$" ),
+                             `Receipt #`,
+                             str_extract(...2, "^([0-9\\.]+||10/7/3301)$")),
+         Date = ifelse(!is.na(Date) & str_detect(Date, "[0-9]+/[0-9]+/[0-9]+"),
+                       Date,
+                       str_extract(...3, "^[0-9]+/[0-9]+/[0-9]+$"))
+         ) %>% 
+  mutate(Receipt.No = ifelse(is.na(Receipt.No),
+                             str_extract(...1,"[1-9][0-9][0-9][0-9][0-9][0-9\\.]+"),
+                             Receipt.No)) %>% 
+  mutate(Company = ifelse((!is.na(Receipt.No) | str_detect(...3,"[0-9]+/[0-9]+/[0-9]+"))
+                          & is.na(Vendor),
+                    ...5,
+                    ifelse(!is.na(Receipt.No) & !is.na(Vendor),
+                           Vendor,
+                           NA)),
+         Commodity = ifelse(!is.na(Receipt.No) & is.na(`Description of Sale`),
+                          ...4,
+                          ifelse(!is.na(Receipt.No) & !is.na(`Description of Sale`),
+                                 `Description of Sale`,
+                                 NA)),
+         Revenue = ifelse(!is.na(Receipt.No) & is.na(Amount),
+                          ...6,
+                          ifelse(!is.na(Receipt.No) & !is.na(Amount),
+                                 Amount,
+                                 NA)),
+         Quantity = ifelse(is.na(Receipt.No) & is.na(Date),
+                          str_extract(...3, "[0-9]+.*"),
+                          ifelse(is.na(Receipt.No) & !is.na(Date),
+                                 str_extract(...3, "[0-9]+.*"),
+                                 NA)),
+         Quantity = ifelse(str_detect(...2,"[0-9]+/[0-9]+/[0-9]+") & str_detect(...3, "[0-9][0-9][0-9][0-9][0-9][0-9]+"),
+                           str_extract(...4, "[0-9]+.*"),
+                           Quantity),
+         Unit = ifelse(is.na(Receipt.No),
+                           case_when(
+                             str_detect(...3, "[Ll][Bb][Ss]") ~ "lb",
+                             str_detect(...3, "([Cc]ows?|[Cc]alves|[Cc]alf|[Hh]eifer)") ~ "hd",
+                             str_detect(...4, "[Ll][Bb][Ss]") ~ "lb",
+                             str_detect(...4, "([Cc]ows?|[Cc]alves|[Cc]alf|[Hh]eifer)") ~ "hd",
+                             TRUE ~ NA
+                           ),
+                            ifelse(str_detect(Quantity, "(calf|calves|cow|heifer)"),
+                                    "hd",
+                                    "-"))) %>% 
+  mutate(Quantity.Raw = Quantity,
+         Revenue.Raw = Revenue,
+         Quantity = str_extract(Quantity.Raw, "[0-9]+"),
+         Unit = ifelse(!is.na(Revenue),
+                       "-",
+                       Unit)) %>% 
+  fill(Receipt.No, Date, Company, Unit) %>% 
+  mutate(Quantity= as.numeric(Quantity),
+         Revenue= as.numeric(Revenue)) %>% 
+  group_by(Receipt.No, Date, Company, Revenue,Commodity, Unit) %>% 
+  summarize(Quantity = sum(Quantity, na.rm=T)) %>% 
+  ungroup() %>% 
+  #fill(Revenue, Commodity) %>% 
+  distinct() %>% 
+  mutate(Unit = ifelse(Unit == "-",
+                       NA,
+                       Unit)) %>% 
+  group_by(Receipt.No, Date, Company) %>% 
+  fill(Unit, Commodity, .direction="downup") %>% 
+  group_by(Receipt.No, Date, Company, Commodity, Unit) %>% 
+  summarize(Revenue = sum(Revenue, na.rm=T),
+            Quantity = sum(Quantity, na.rm=T)
+            ) %>% 
+  ungroup() %>% 
+  mutate(Quantity = ifelse(is.na(Unit) & Quantity==0,
+                           NA,
+                           Quantity),
+         Date = ifelse(Date == "10/4/2002", "10/4/2021", Date),
+         Date = as.Date(Date, format="%m/%d/%Y")
+         )
+cleandata %>% 
+  filter(is.na(Commodity.Type)) %>% 
+  count(Commodity) %>% 
+  print(n=50)
+
+cleandata %>% 
+  count(Receipt.No, Date) %>% 
+  filter(n>1)
+
+write.csv(cleandata, "wi_clean.csv", row.names = F)
+
+for(i in 1:10){
+  rawdata[i,2][[1]]
+}
+  
+str_extract("153843.00000000","[0-9][0-9][0-9][0-9][0-9][0-9\\.]+")

@@ -1,0 +1,298 @@
+library(tidyverse)
+library(stringr)
+
+setwd("C:\\Users\\reb\\OneDrive - Colostate\\Commercial Ag Data\\Data\\")
+co.customers <- read.csv("CO\ Data/Clean\ Data/co_customerlist.csv")
+
+# convert dates into fiscal year (Jul 1 to Jun 30)
+get_fiscal_year <- function(date) {
+  return(as.numeric(
+    ifelse(month(date)>6, year(date)+1, year(date))
+    )
+  )
+}
+
+# Prepares number strings for conversion to numeric
+# ex. "($3,232.05)" --> "-3232.05"
+clean_nums <- function(amt) {
+  res <- gsub("\\(","-",amt)
+  res <- gsub("\\)","",res)
+  res <- gsub("(\\$ |,)","",res)
+  return(res)
+}
+
+clean_nums("(3,321.42)")
+
+allrecords <- lapply(c("AR\ Data/ar_clean.csv",
+                       "AZ\ Data/az_clean.csv",
+                      "CA\ Data/ca_clean.csv",
+                      "CO\ Data/Clean\ Data/co_clean.csv",
+                      "IA\ Data/ia_clean.csv",
+                      "KS\ Data/ks_clean.csv",
+                      "KY\ Data/Clean\ Data/ky_sale_records_clean.csv",
+                      "LA\ Data/la_clean.csv",
+                      "MT\ Data/mt_clean.csv",
+                      "NC\ Data/nc_clean.csv",
+                      "NJ\ Data/nj_clean.csv",
+                      "NV\ Data/nv_clean.csv",
+                      "OH\ Data/Clean\ Data/oh_clean.csv",
+                      "OK\ Data/ok_clean.csv",
+                      "PA\ Data/pa_clean.csv",
+                      "SC\ Data/Clean\ Data/sc_clean.csv",
+                      "TN\ Data/tn_clean.csv",
+                      "TX\ Data/Clean\ Data/tx_clean.csv",
+                      "VA\ Data/va_clean.csv",
+                      "WI\ Data/wi_clean.csv",
+                      "WY\ Data/Clean\ Data/wy_clean.csv"
+                      ), 
+        function(f){
+            read.csv(f[1],
+                      colClasses=c("Revenue"="character",
+                                   "Quantity"="character",
+                                   "Unit"="character",
+                                   "Fiscal.Year"="character",
+                                   "Note"="character")) %>% 
+            # Grab state abb. from folder name  
+            mutate(
+                State = substr(f,1,2)
+              )
+          }) %>%  
+      bind_rows()%>% 
+      left_join(co.customers, by=c("customer"="code")) %>%  
+      select(-customer,-address,-address2,-city,-state) %>% 
+      rename(Commodity.Subtype = Commodity.Type) %>% 
+      mutate(
+        # Standardize dates into fiscal year (Jul 1- Jun 30)
+        Date = case_when(
+          State %in% c("CO") ~ invoice_date,
+          State %in% c("KY") ~ Sale.Date,
+          TRUE ~ Date
+        ),
+        Fiscal.Year = case_when(
+          State %in% c("AR","AZ") ~ 
+            get_fiscal_year(as.Date(Date, format="%m/%d/%Y")),
+          
+          #taking second year for fiscal year (2018-19 -> 2019)
+          State %in% c("LA") ~ 
+            as.numeric(paste("20", 
+                             substr(Fiscal.Year,
+                                    str_length(Fiscal.Year)-1,
+                                  str_length(Fiscal.Year)),
+                             sep="")),
+          State %in% c("MT") ~ ifelse(is.na(Fiscal.Year),
+                                      get_fiscal_year(as.Date(Date, format="%Y-%m-%d")),
+                                      as.numeric(Fiscal.Year)),
+          State %in% c("OH") ~ as.numeric(Crop.Year),
+          State %in% c("SC") ~ as.numeric(gsub( "[^0-9]+","",
+            substr(Year,str_length(Year)-3,str_length(Year)))),
+          State %in% c("CA","NC","NJ","NV","PA","VA","WY") ~ as.numeric(Fiscal.Year),
+          TRUE ~ get_fiscal_year(as.Date(Date, format="%Y-%m-%d")),
+        ),
+        # Standardize Company
+        Company = case_when(
+          State %in% c("AR") ~ str_to_title(Company),
+          State %in% c("CO") ~ fullname,
+          State %in% c("KY") ~ str_to_title(Buyer),
+          State %in% c("OH") ~ Account,
+          State %in% c("OK") ~ Name,
+          State %in% c("WY") ~ "Riverton Livestock Auction",
+          TRUE ~ Company
+        ),
+        # Standardize Revenue
+        Revenue.chr = case_when(
+          State %in% c("CO") ~ as.character(sales),
+          State %in% c("KY") ~ as.character(Net.Value),
+          State %in% c("LA","MT") ~ as.character(gsub("[$, ]","",Revenue)),
+          State %in% c("OH") ~ as.character(Bushel),
+          State %in% c("OK") ~ as.character(Amount),
+          TRUE ~ as.character(Revenue)
+        ),
+        # Standardize Revenue
+        Revenue = as.numeric(clean_nums(Revenue.chr)),
+        # Standardize Quantity
+        Quantity = case_when(
+          State %in% c("CO") ~ quantity_shipped,
+          State %in% c("KY") ~ Animal.Count,
+          State %in% c("OK") ~ as.numeric(clean_nums(Qty)),
+          State %in% c("TX") ~ Units,
+          TRUE ~ as.numeric(clean_nums(Quantity))
+        ),
+        # Standardize Unit
+        Unit = case_when(
+          State %in% c("OK") ~ U.M,
+          State %in% c("WY") ~ NA,
+          TRUE ~ Unit
+        ),
+        # Standardize Commodity.Subtype
+        Commodity.Subtype = case_when(
+          Commodity.Subtype == "" ~ NA,
+          State %in% c("OH") ~ str_to_sentence(Commodity),
+          State %in% c("WY") ~ "Livestock",
+          TRUE ~ Commodity.Subtype
+        ),
+        # Standardize Item Description
+        Item.Desc = case_when(
+          State %in% c("CO") ~ description,
+          State %in% c("AR","CA","IA","KS","KY","LA","OH","TN","TX", "WI") ~ Commodity,
+          State %in% c("KY", "WY") ~ "Livestock", 
+          TRUE ~ Item.Desc
+        ),
+        Company = case_when( # Clean up company names to match
+            Company == "" ~ NA,
+            Company == "Adm" ~ "ADM",
+            Company == "Alter Metal" ~ "Alter Metal Recycling",
+            Company == "Dept Of Revenue" ~ "Dept. Of Revenue",
+            Company == "Landmark" ~ "Landmark Coop",
+            Company == "Michels" ~ "Michels Road Stone",
+            Company == "Seneca Foods" ~ "Seneca Foods Corp",
+            Company == "United Cooperative" ~ "United Coop",
+            Company == "Dairy Farmers Of America" ~ "Dairy Farmers of America",
+            Company == "Cargill Incorporated" ~ "Cargill",
+            str_detect(str_to_title(Company), "Superior Livestock") ~ "Superior Livestock Auction",
+            str_detect(Company, "^Agrex( Inc)?") ~ "Agrex",
+            str_detect(Company, "^Central Lee( Schools?)?") ~ "Central Lee Schools",
+            str_detect(Company, "^Consol..ated Grain ([Aa]nd|&) B") ~ "Consolidated Grain and Barge",
+            str_detect(Company, "^Louis Dreyfus") ~ "Louis Dreyfus Company",
+            str_detect(Company, "^Keosauqua Sales") ~ "Keosauqua Sales",
+            str_detect(str_to_title(Company), "^Tyson Foods.+Inc.*") ~ "Tyson Foods",
+            str_detect(Company, "^Southern Iowa Produce") ~ "Southern Iowa Produce Auction",
+            str_detect(str_to_title(Company), "^Riceland Foods?.+Inc.*") ~ "Riceland Foods",
+            str_detect(Company, "^Wapello Co(unty)? Extension") ~ "Wapello County Extension",
+            TRUE ~ Company
+          ),
+        Company = gsub("Inc.?$", "Inc", Company)
+      ) %>% 
+  select(State, Fiscal.Year, Date, Company, 
+         #Company.Type, Commodity.Type, 
+         Commodity.Subtype, 
+         Item.Desc, Revenue, Quantity, Unit, Note) %>% 
+  filter((!is.na(Fiscal.Year)))
+
+write.csv(allrecords, "all_records.csv", row.names = FALSE)
+
+
+
+allrecords %>% 
+  count(Company)
+
+allrecords %>% 
+  count(Item.Desc) %>% 
+  filter(n>1)
+
+
+
+# Code Company Type
+data <- data |> 
+  mutate(
+    Company = case_when( # Clean up company names to match
+      Company == "Adm" ~ "ADM",
+      Company == "Alter Metal" ~ "Alter Metal Recycling",
+      Company == "Dept Of Revenue" ~ "Dept. Of Revenue",
+      Company == "Landmark" ~ "Landmark Coop",
+      Company == "Michels" ~ "Michels Road Stone",
+      Company == "Seneca Foods" ~ "Seneca Foods Corp",
+      Company == "United Cooperative" ~ "United Coop",
+      Company == "Dairy Farmers Of America" ~ "Dairy Farmers of America",
+      Company == "Cargill Incorporated" ~ "Cargill",
+      str_detect(Company, "Superior Livestock") ~ "Superior Livestock Auction",
+      str_detect(Company, "^Agrex( Inc)?") ~ "Agrex",
+      str_detect(Company, "^Central Lee( Schools?)?") ~ "Central Lee Schools",
+      str_detect(Company, "^Consol..ated Grain ([Aa]nd|&) B") ~ "Consolidated Grain and Barge",
+      str_detect(Company, "^Louis Dreyfus") ~ "Louis Dreyfus Company",
+      str_detect(Company, "^Keosauqua Sales") ~ "Keosauqua Sales",
+      str_detect(Company, "^Tyson Foods.+Inc.*") ~ "Tyson Foods",
+      str_detect(Company, "^Southern Iowa Produce") ~ "Southern Iowa Produce Auction",
+      str_detect(Company, "^Riceland Foods?.+Inc.*") ~ "Riceland Foods",
+      str_detect(Company, "^Wapello Co(unty)? Extension") ~ "Wapello County Extension",
+      TRUE ~ Company
+    ),
+    Company = gsub("Inc.?$", "Inc", Company),
+    Company.Type = case_when(
+      Company %in% c("4142 Cow Dairy",
+                     "4143 Goat Dairy",
+                     "4144 Farm",
+                     "4542 Greenhouse",
+                     "4543 Fishery",
+                     "4544 Bv Fishery",
+                     "4842 Water Buffalo Dairy",
+                     "6365 Fiscal Office",
+                     "Cash Sales Only") ~ "Cash Sales",
+      Company %in% c("Arkansas Valley Correctional",
+                     "Doc Headquarters",
+                     "Dwcf Canteen",
+                     "Arrowhead Correctional Center",
+                     "Four Mile Correctional Center",
+                     "Sterling Correctional Facility"
+                     ) ~ "Internal",
+      Company %in% c("Bluegrass Stockyards Livestock Market",
+                     "Livingston Co. Livestock, Inc.",
+                     "Tri-County Livestock Exchange",
+                     "Laurens Livestock",
+                     "Riverton Livestock Auction",
+                     "Anthony Mihalski Auctioneer & Sales Mgmt",
+                     "Athens Commission Co.",
+                     "Brazos Valley Livestock Commission",
+                     "Brenham Livestock Auction",
+                     "Buffalo Livestock Comm Co.",
+                     "Cattleman's Brenham Livestock",
+                     "Clovis Livestock, Inc.",
+                     "Coryell County Comm. Co.",
+                     "East Texas Livestock",
+                     "El Campo Livestock Exchange",
+                     "Elite Horse Auction",
+                     "Elkhart Horse Center",
+                     "Emory Livestock Auction",
+                     "Mid Tex Livestock Auction",
+                     "Navasota Livestock Auction",
+                     "Schacher Auction Services",
+                     "Superior Livestock Auction",
+                     "Wharton Livestock Auction"
+                     ) ~ "Livestock Auction",
+      Company %in% c("Animal Technologies Inc.",
+                     "Lone Star Grain Co.",
+                     "Infinity Cattle Services",
+                     "Johnson Cattle Marketing",
+                     "Moreno Ranches",
+                     "Texas Hereford Association",
+                     "Dairy Farmers Of America",
+                     "Dan Brown"
+                     ) ~ "Reseller",
+      Company %in% c("Landin, Gustavo",
+                     "Michael Kokot",
+                     "Ruiz, Fidencio",
+                     "Texas A & M Dept of Animal Science",
+                     "Texas A&M Parsons Mounted Calvary",
+                     "Troy Franks",
+                     "Big D Super Foods",
+                     "City Of Florence",
+                     "Frontier Mgmt Of Colo") ~ "End User",
+      Company %in% c("California Federal Prison",
+                     "Conroe Police Department",
+                     "Fort Hood Horse Calvary Detachment",
+                     "Fort Sill Oklahoma Cavalry Post",
+                     "Gurley, Jake (Border Patrol)",
+                     "Houston Mounted Patrol",
+                     "Mancillas, Juan (Rio Grande Border Patro",
+                     "Mississippi Department of Public Safety",
+                     "Rios, Danny (Rio Grande Border Patrol)",
+                     "UNICOR FPI Central Acct Payable"
+                     ) ~ "Other State Agency",
+      Company %in% c("Coyanosa Cooperative Gin",
+                     "Darling International",
+                     "Huse's Country Meat",
+                     "Lone Star Beef",
+                     "New Home Co-op Gin",
+                     "Scarmardo Gin Company, Inc") ~ "Processor",
+      TRUE ~ NA
+    )
+  )
+
+data |> 
+  filter(is.na(Company.Type)) |> 
+  count(Company)
+
+data %>% 
+  ungroup() %>% 
+  count(Commodity) %>% 
+  print(n=1000)
+
