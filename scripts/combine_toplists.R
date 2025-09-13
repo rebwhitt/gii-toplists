@@ -3,8 +3,8 @@ library(stringr)
 
 setwd("C:/Users/reb/OneDrive - Colostate/Thesis/InternationalProject/")
 
-rawdata <- lapply(list.files(path="Datafiles/", pattern="*.csv"), function (f){
-    read.csv(paste("Datafiles/",f,sep=""),
+rawdata <- lapply(list.files(path="data/raw/", pattern="*.csv"), function (f){
+    read.csv(paste("data/raw/",f,sep=""),
              colClasses = c(
                "Mark"="character"
              )) %>% 
@@ -35,5 +35,5 @@ data <- rawdata %>%
     Mark = convert_time(str_extract(Mark.raw,"[0-9:\\.]+"))) %>% 
   select(Rank, Mark.raw, Mark, Mark.note, everything())
 
-write.csv(data, "toplists_all_clean.csv", row.names = F)
+write.csv(data, "data/interim/toplists_all_clean.csv", row.names = F)
   
